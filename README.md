@@ -60,6 +60,70 @@ print(f"带宽利用率：{report.utilization:.2%}")
 
 `CreditSimulation(config)` 保存配置，每次调用 `run()` 都创建一个独立的 SimPy 环境和一次全新的仿真。
 
+## 命令行工具
+
+命令行入口是 `python -m credit_sim`，用于模拟一组大小完全相同的 Packet，并在标准输出打印输出带宽利用率。例如，4 个 Packet、每个包含 2 个 Data，初始 2 个 Credit，单 Data 输出 1 cycle，中间层延迟 1 cycle：
+
+```powershell
+.\.venv\Scripts\python.exe -m credit_sim `
+  --credits 2 `
+  --packet-count 4 `
+  --data-service-cycles 1 `
+  --data-per-packet 2 `
+  --link-delay-cycles 1 `
+  --sender-middle-fifo-capacity -1 `
+  --middle-output-fifo-capacity 2 `
+  --json `
+  --vcd
+```
+
+输出为：
+
+```text
+带宽利用率：72.73% (8/11 cycles)
+```
+
+这次运行的统计窗口为 `[1, 12)`，共 11 个 cycle，其中 8 个有 Data 输出，带宽利用率为 `8 / 11 ≈ 0.7273`。
+
+| 选项 | 是否必填 | 默认值 | 含义 |
+| --- | --- | --- | --- |
+| `--credits N` | 是 | — | 初始 Credit 数量，必须不小于每个 Packet 的 Data 数。 |
+| `--packet-count N` | 是 | — | 发送的 Packet 数量。 |
+| `--data-service-cycles N` | 是 | — | 输出每个 Data 占用的 cycle 数。 |
+| `--data-per-packet N` | 是 | — | 每个 Packet 包含的 Data 数；所有 Packet 大小相同。 |
+| `--link-delay-cycles N` | 是 | — | 中间层对每个 Packet 的固定延迟 cycle 数。 |
+| `--sender-middle-fifo-capacity N` | 否 | `-1` | Sender → MiddleLayer 的 Store 容量；`-1` 表示无上限。 |
+| `--middle-output-fifo-capacity N` | 否 | `2` | MiddleLayer → OutputLayer 的 Store 容量；`-1` 表示无上限。 |
+| `--json [PATH]` | 否 | 不输出 | 保存 JSON 结果；只在选项后写 `--json` 时使用默认路径 `out/result.json`。 |
+| `--vcd [PATH]` | 否 | 不输出 | 保存 VCD 波形；只在选项后写 `--vcd` 时使用默认路径 `out/waveform.vcd`。 |
+
+`--json out/custom.json` 和 `--vcd out/custom.vcd` 可以指定自定义路径，父目录会自动创建。若不传 `--json` 和 `--vcd`，命令只打印利用率，不写任何结果文件。Packet 数量、Data 数量、服务时间、初始 Credit 必须是正整数，中间层延迟是非负整数，Store 容量是 `-1` 或正整数。`--credits` 小于 `--data-per-packet` 时，argparse 会报参数错误并退出。
+
+### 在后续 CLI 中复用核心函数
+
+参数解析与核心逻辑分离。核心函数 `run_equal_packet_simulation` 不读取 `sys.argv`、不打印内容，直接返回 `SimulationResult`，适合作为其他命令行功能的复用入口：
+
+```python
+from credit_sim import run_equal_packet_simulation
+
+result = run_equal_packet_simulation(
+    credits=2,
+    packet_count=4,
+    data_service_cycles=1,
+    data_per_packet=2,
+    link_delay_cycles=1,
+    sender_middle_fifo_capacity=-1,
+    middle_output_fifo_capacity=2,
+    json_path=None,   # 或 "out/result.json"
+    vcd_path=None,    # 或 "out/waveform.vcd"
+)
+
+print(result.makespan)
+print(result.output_bandwidth.utilization)
+```
+
+该函数把 `packet_sizes` 构造为 `(data_per_packet,) * packet_count`，执行仿真，并在 `json_path` / `vcd_path` 不为 `None` 时保存对应文件。两个输出路径不能指向同一个文件；非法数值抛出 `ValueError`。后续其他 CLI 可以复用这个函数，再按自身需求打印结果。
+
 ## 配置参数
 
 `SimulationConfig` 是只读数据类，字段含义如下：
@@ -199,9 +263,10 @@ vcd_path = write_vcd(result, "out/example.vcd")   # 写文件并返回实际 Pat
 .\.venv\Scripts\python.exe -m pytest tests\test_credit_simulation.py -q
 .\.venv\Scripts\python.exe -m pytest tests\test_output_bandwidth.py -q
 .\.venv\Scripts\python.exe -m pytest tests\test_vcd.py -q
+.\.venv\Scripts\python.exe -m pytest tests\test_cli.py -q
 ```
 
-`tests\test_credit_simulation.py` 覆盖仿真行为、Credit 历史与 JSON 输出，`tests\test_output_bandwidth.py` 覆盖带宽监控，`tests\test_vcd.py` 覆盖 VCD 导出。
+`tests\test_credit_simulation.py` 覆盖仿真行为、Credit 历史与 JSON 输出，`tests\test_output_bandwidth.py` 覆盖带宽监控，`tests\test_vcd.py` 覆盖 VCD 导出，`tests\test_cli.py` 覆盖等长 Packet 命令行的核心函数、参数校验和输出文件。
 
 ## 项目结构
 
@@ -214,6 +279,8 @@ credit_sim/
   output.py         OutputLayer 进程
   simulation.py     SimulationRecorder 与 CreditSimulation 入口
   vcd.py            VCD 文本生成与写文件
+  cli.py            等长 Packet 仿真核心函数与命令行参数解析
+  __main__.py       python -m credit_sim 入口
 scripts/
   export_vcd_demo.py  规格样例的 VCD 导出示例
 tests/                单元测试
@@ -224,7 +291,7 @@ docs/
 out/                    运行示例和结果文件的默认输出目录
 ```
 
-库的公共符号从 `credit_sim` 顶层包导出：`CreditSimulation`、`SimulationConfig`、`SimulationResult`、`OutputBandwidthReport`、`to_vcd`、`write_vcd`，以及各类事件和数据记录类型。
+库的公共符号从 `credit_sim` 顶层包导出：`CreditSimulation`、`SimulationConfig`、`SimulationResult`、`OutputBandwidthReport`、`run_equal_packet_simulation`、`to_vcd`、`write_vcd`，以及各类事件和数据记录类型。
 
 ## 范围说明
 

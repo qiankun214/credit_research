@@ -12,6 +12,7 @@ from .entities import (
 )
 from .simulation import CreditSimulation
 from .vcd import to_vcd, write_vcd
+from .cli import run_equal_packet_simulation
 
 __all__ = (
     "DataOutputRecord",
@@ -25,4 +26,5 @@ __all__ = (
     "CreditSimulation",
     "to_vcd",
     "write_vcd",
+    "run_equal_packet_simulation",
 )
