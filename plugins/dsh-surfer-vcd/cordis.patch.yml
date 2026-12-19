@@ -1,0 +1,4 @@
+- insert:
+    - id: surfer-vcd
+      name: '@local/dsh-surfer-vcd'
+      config: {}

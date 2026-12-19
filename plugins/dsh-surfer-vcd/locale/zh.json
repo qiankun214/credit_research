@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "用 Surfer 打开 VCD",
+    "description": "在文档预览工具栏中用本地 Surfer 打开 VCD 波形文件。",
+    "detail": "docs/DETAIL.md"
+  }
+}

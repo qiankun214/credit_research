@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Open VCD in Surfer",
+    "description": "Open local VCD waveform files in Surfer from the document preview toolbar.",
+    "detail": "docs/DETAIL.md"
+  }
+}
