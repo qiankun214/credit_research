@@ -62,7 +62,9 @@ print(f"带宽利用率：{report.utilization:.2%}")
 
 ## 命令行工具
 
-命令行入口是 `python -m credit_sim`，用于模拟一组大小完全相同的 Packet，并在标准输出打印输出带宽利用率。例如，4 个 Packet、每个包含 2 个 Data，初始 2 个 Credit，单 Data 输出 1 cycle，中间层延迟 1 cycle：
+### 单次等长 Packet 仿真
+
+单次仿真入口是 `python -m credit_sim`，用于模拟一组大小完全相同的 Packet，并在标准输出打印输出带宽利用率。例如，4 个 Packet、每个包含 2 个 Data，初始 2 个 Credit，单 Data 输出 1 cycle，中间层延迟 1 cycle：
 
 ```powershell
 .\.venv\Scripts\python.exe -m credit_sim `
@@ -123,6 +125,63 @@ print(result.output_bandwidth.utilization)
 ```
 
 该函数把 `packet_sizes` 构造为 `(data_per_packet,) * packet_count`，执行仿真，并在 `json_path` / `vcd_path` 不为 `None` 时保存对应文件。两个输出路径不能指向同一个文件；非法数值抛出 `ValueError`。后续其他 CLI 可以复用这个函数，再按自身需求打印结果。
+
+### 遍历 Credit 试验
+
+遍历入口是 `python -m credit_sim.sweep`（也可简写为 `python -m credit_sim sweep`）。它沿用等长 Packet 复用函数，从 `Credit = data_per_packet` 开始，每次把初始 Credit 增加 1 并重新运行一次独立仿真；第一次达到 100% 输出带宽利用率时停止，然后打印每个已测试 Credit 的利用率表格。
+
+例如，6 个 Packet、每个 2 个 Data、每个 Data 输出 2 cycles、中间层延迟 3 cycles，使用默认 FIFO 容量：
+
+```powershell
+.\.venv\Scripts\python.exe -m credit_sim.sweep `
+  --packet-count 6 `
+  --data-service-cycles 2 `
+  --data-per-packet 2 `
+  --link-delay-cycles 3 `
+  --sender-middle-fifo-capacity -1 `
+  --middle-output-fifo-capacity 2
+```
+
+输出为：
+
+```text
+Credit | Bandwidth utilization | Busy/Total cycles
+-------+-----------------------+------------------
+     2 |                61.54% |             24/39
+     3 |                82.76% |             24/29
+     4 |               100.00% |             24/24
+```
+
+`Bandwidth utilization` 是 `Busy/Total cycles` 的百分比显示，保留两位小数；是否达到 100% 以 `busy_cycle_count == total_cycles` 判定，避免显示值四舍五入造成误判。表格只记录到首次达到 100% 的那一行。
+
+| 选项 | 是否必填 | 默认值 | 含义 |
+| --- | --- | --- | --- |
+| `--packet-count N` | 是 | — | 发送的 Packet 数量。 |
+| `--data-service-cycles N` | 是 | — | 输出每个 Data 占用的 cycle 数。 |
+| `--data-per-packet N` | 是 | — | 每个 Packet 包含的 Data 数；也是遍历的起始 Credit。 |
+| `--link-delay-cycles N` | 是 | — | 中间层对每个 Packet 的固定延迟 cycle 数。 |
+| `--sender-middle-fifo-capacity N` | 否 | `-1` | Sender → MiddleLayer 的 Store 容量；`-1` 表示无上限。 |
+| `--middle-output-fifo-capacity N` | 否 | `2` | MiddleLayer → OutputLayer 的 Store 容量；`-1` 表示无上限。 |
+
+遍历试验只读取配置并打印表格，不写 JSON 或 VCD 文件。数值范围与单次仿真相同。每行的统计口径仍是该次运行的 `output_bandwidth.utilization`，窗口从第一个 Data 开始输出到最后一个 Data 完成，不包含首个 Data 开始前的空闲时间。
+
+并非所有配置都能达到 100%。当初始 Credit 等于 `packet_count * data_per_packet`（全部 Data 数）时，已经足以让所有 Packet 不再等待 Credit 返还；继续增大 Credit 不会改变仿真。因此程序最多遍历到该值：若仍未达到 100%，仍会打印完整表格，在标准错误输出最高利用率提示并返回退出码 1；达到 100% 时退出码为 0。例如，`--packet-count 4 --data-service-cycles 1 --data-per-packet 1 --link-delay-cycles 3 --sender-middle-fifo-capacity 1` 的利用率为 30.77%、66.67%、80.00%、80.00%，最高只能到 80.00%，不会无限循环。
+
+核心函数位于 `credit_sim.sweep`，不依赖命令行参数：
+
+```python
+from credit_sim.sweep import format_sweep_table, sweep_equal_packet_credits
+
+rows = sweep_equal_packet_credits(
+    packet_count=6,
+    data_service_cycles=2,
+    data_per_packet=2,
+    link_delay_cycles=3,
+)
+print(format_sweep_table(rows))
+```
+
+每行是只读的 `CreditSweepRow`，包含 `credits`、`utilization`、`busy_cycle_count`、`total_cycles`。返回值按 `credits` 升序；无法达到 100% 时包含从起始 Credit 到全部 Data 数的所有行，调用方可检查末行 `busy_cycle_count == total_cycles`。
 
 ## 配置参数
 
@@ -264,9 +323,10 @@ vcd_path = write_vcd(result, "out/example.vcd")   # 写文件并返回实际 Pat
 .\.venv\Scripts\python.exe -m pytest tests\test_output_bandwidth.py -q
 .\.venv\Scripts\python.exe -m pytest tests\test_vcd.py -q
 .\.venv\Scripts\python.exe -m pytest tests\test_cli.py -q
+.\.venv\Scripts\python.exe -m pytest tests\test_sweep.py -q
 ```
 
-`tests\test_credit_simulation.py` 覆盖仿真行为、Credit 历史与 JSON 输出，`tests\test_output_bandwidth.py` 覆盖带宽监控，`tests\test_vcd.py` 覆盖 VCD 导出，`tests\test_cli.py` 覆盖等长 Packet 命令行的核心函数、参数校验和输出文件。
+`tests\test_credit_simulation.py` 覆盖仿真行为、Credit 历史与 JSON 输出，`tests\test_output_bandwidth.py` 覆盖带宽监控，`tests\test_vcd.py` 覆盖 VCD 导出，`tests\test_cli.py` 覆盖等长 Packet 命令行的核心函数、参数校验和输出文件，`tests\test_sweep.py` 覆盖遍历停止条件、无法达到 100% 的边界、表格格式与两个模块入口。
 
 ## 项目结构
 
@@ -280,7 +340,8 @@ credit_sim/
   simulation.py     SimulationRecorder 与 CreditSimulation 入口
   vcd.py            VCD 文本生成与写文件
   cli.py            等长 Packet 仿真核心函数与命令行参数解析
-  __main__.py       python -m credit_sim 入口
+  sweep.py          Credit 遍历核心函数、表格格式与命令行参数解析
+  __main__.py       python -m credit_sim 入口及 sweep 子命令分发
 scripts/
   export_vcd_demo.py  规格样例的 VCD 导出示例
 tests/                单元测试
@@ -291,7 +352,7 @@ docs/
 out/                    运行示例和结果文件的默认输出目录
 ```
 
-库的公共符号从 `credit_sim` 顶层包导出：`CreditSimulation`、`SimulationConfig`、`SimulationResult`、`OutputBandwidthReport`、`run_equal_packet_simulation`、`to_vcd`、`write_vcd`，以及各类事件和数据记录类型。
+库的公共符号从 `credit_sim` 顶层包导出：`CreditSimulation`、`SimulationConfig`、`SimulationResult`、`OutputBandwidthReport`、`run_equal_packet_simulation`、`to_vcd`、`write_vcd`，以及各类事件和数据记录类型。遍历试验的公共符号从 `credit_sim.sweep` 导入。
 
 ## 范围说明
 
