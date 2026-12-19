@@ -2,6 +2,7 @@
 
 from .entities import (
     DataOutputRecord,
+    OutputBandwidthReport,
     Packet,
     PacketArrivalRecord,
     PacketSendRecord,
@@ -13,6 +14,7 @@ from .simulation import CreditSimulation
 
 __all__ = (
     "DataOutputRecord",
+    "OutputBandwidthReport",
     "Packet",
     "PacketArrivalRecord",
     "PacketSendRecord",

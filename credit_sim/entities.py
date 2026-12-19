@@ -62,6 +62,84 @@ class DataOutputRecord:
 
 
 @dataclass(frozen=True)
+class OutputBandwidthReport:
+    """Output-channel occupancy over the first-to-last Data active window.
+
+    The window is the half-open interval
+    ``[window_start_cycle, window_end_cycle)``. A cycle is busy when at least
+    one recorded Data occupies it; all other cycles in the window are idle.
+    """
+
+    window_start_cycle: int | None
+    window_end_cycle: int | None
+    total_cycles: int
+    busy_cycles: tuple[int, ...]
+    idle_cycles: tuple[int, ...]
+    utilization: float
+
+    @classmethod
+    def from_data_outputs(
+        cls, data_outputs: tuple[DataOutputRecord, ...]
+    ) -> OutputBandwidthReport:
+        """Measure occupancy from the supplied Data output intervals."""
+        if not data_outputs:
+            return cls(None, None, 0, (), (), 0.0)
+
+        window_start = min(record.start_cycle for record in data_outputs)
+        window_end = max(record.end_cycle for record in data_outputs)
+        if window_end <= window_start:
+            raise ValueError("Data output intervals must have positive duration")
+
+        occupied = bytearray(window_end - window_start)
+        for record in data_outputs:
+            for cycle in range(record.start_cycle, record.end_cycle):
+                occupied[cycle - window_start] = 1
+
+        busy_cycles = tuple(
+            window_start + offset
+            for offset, is_busy in enumerate(occupied)
+            if is_busy
+        )
+        idle_cycles = tuple(
+            window_start + offset
+            for offset, is_busy in enumerate(occupied)
+            if not is_busy
+        )
+        total_cycles = window_end - window_start
+        return cls(
+            window_start_cycle=window_start,
+            window_end_cycle=window_end,
+            total_cycles=total_cycles,
+            busy_cycles=busy_cycles,
+            idle_cycles=idle_cycles,
+            utilization=len(busy_cycles) / total_cycles,
+        )
+
+    @property
+    def busy_cycle_count(self) -> int:
+        """Return the number of cycles carrying Data output."""
+        return len(self.busy_cycles)
+
+    @property
+    def idle_cycle_count(self) -> int:
+        """Return the number of idle cycles inside the active window."""
+        return len(self.idle_cycles)
+
+    def to_dict(self) -> dict[str, object]:
+        """Return a fresh JSON-compatible bandwidth report."""
+        return {
+            "window_start_cycle": self.window_start_cycle,
+            "window_end_cycle": self.window_end_cycle,
+            "total_cycles": self.total_cycles,
+            "busy_cycle_count": self.busy_cycle_count,
+            "idle_cycle_count": self.idle_cycle_count,
+            "busy_cycles": list(self.busy_cycles),
+            "idle_cycles": list(self.idle_cycles),
+            "utilization": self.utilization,
+        }
+
+
+@dataclass(frozen=True)
 class SimulationResult:
     """The complete observable result of one simulation run."""
 
@@ -74,6 +152,11 @@ class SimulationResult:
     # 保留默认值，使旧调用方构造的手工结果仍然有效。
     credit_history: tuple[int, ...] = ()
 
+    @property
+    def output_bandwidth(self) -> OutputBandwidthReport:
+        """Return output occupancy measured across all recorded Data."""
+        return OutputBandwidthReport.from_data_outputs(self.data_outputs)
+
     def to_dict(self) -> dict[str, object]:
         """Return all recorded events as a fresh JSON-compatible dictionary."""
         return {
@@ -81,6 +164,7 @@ class SimulationResult:
             "final_credits": self.final_credits,
             "makespan": self.makespan,
             "credit_history": list(self.credit_history),
+            "output_bandwidth": self.output_bandwidth.to_dict(),
             "sends": [
                 {
                     "packet_id": record.packet_id,

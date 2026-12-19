@@ -524,6 +524,16 @@ def test_recorder_output_to_dict_keeps_all_records_and_order() -> None:
         "final_credits": 3,
         "makespan": 16,
         "credit_history": [1, 1, 1, 1, 2, 2, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3],
+        "output_bandwidth": {
+            "window_start_cycle": 2,
+            "window_end_cycle": 16,
+            "total_cycles": 14,
+            "busy_cycle_count": 12,
+            "idle_cycle_count": 2,
+            "busy_cycles": [2, 3, 4, 5, 8, 9, 10, 11, 12, 13, 14, 15],
+            "idle_cycles": [6, 7],
+            "utilization": 12 / 14,
+        },
         "sends": [
             {"packet_id": 0, "send_cycle": 0},
             {"packet_id": 1, "send_cycle": 6},
