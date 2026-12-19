@@ -8,7 +8,7 @@
 
 ```powershell
 uv venv
-uv pip install --python .\.venv\Scripts\python.exe "simpy==4.1.2" "pyvcd==0.5.2" "pytest==9.2.0"
+uv pip install --python .\.venv\Scripts\python.exe "simpy==4.1.2" "pyvcd==0.5.2" "pyyaml==6.0.2" "pytest==9.2.0"
 ```
 
 以下命令均从仓库根目录运行。
@@ -123,19 +123,73 @@ JSON 包含 `initial_credits`、`final_credits`、`makespan`、`credit_history`�
 
 | 选项 | 必填 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `--credits N` | 是 | — | 初始 Credit，不能小于 `--data-per-packet`。 |
-| `--packet-count N` | 是 | — | Packet 数量。 |
-| `--data-service-cycles N` | 是 | — | 每个 Data 的输出时长。 |
-| `--data-per-packet N` | 是 | — | 每个 Packet 的 Data 数。 |
-| `--link-delay-cycles N` | 是 | — | 中间层固定延迟，非负整数。 |
+| `--credits N` | 是（或由 YAML 提供） | — | 初始 Credit，不能小于 `--data-per-packet`。 |
+| `--packet-count N` | 是（或由 YAML 提供） | — | Packet 数量。 |
+| `--data-service-cycles N` | 是（或由 YAML 提供） | — | 每个 Data 的输出时长。 |
+| `--data-per-packet N` | 是（或由 YAML 提供） | — | 每个 Packet 的 Data 数。 |
+| `--link-delay-cycles N` | 是（或由 YAML 提供） | — | 中间层固定延迟，非负整数。 |
 | `--sender-middle-fifo-capacity N` | 否 | `-1` | 输入 Store 容量，`-1` 为无上限。 |
 | `--middle-output-fifo-capacity N` | 否 | `2` | 输出 Store 容量，`-1` 为无上限。 |
 | `--sender-precharge-credits N` | 否 | 不预扣 | 每个 Packet 预扣的 Credit 数；须不小于 `--data-per-packet`，且 `--credits` 不小于该值。 |
 | `--precharge-refund-delay-cycles N` | 否 | `0` | MiddleLayer 独立返还通路的目标延迟，须不大于 `--link-delay-cycles`；非零时必须同时设置 `--sender-precharge-credits`。 |
+| `--config PATH` | 否 | 不读取 | 从 YAML 文件读取仿真参数；显式给出的命令行选项覆盖同名参数。 |
 | `--json [PATH]` | 否 | 不输出 | 保存 JSON；省略 PATH 时为 `out/result.json`。 |
+| `--yaml [PATH]` | 否 | 不输出 | 保存实际参数与仿真结果；省略 PATH 时为 `out/result.yaml`。 |
 | `--vcd [PATH]` | 否 | 不输出 | 保存 VCD；省略 PATH 时为 `out/waveform.vcd`。 |
 
-不传 `--json` 和 `--vcd` 时只打印利用率、不写文件。数值非法或两个输出路径相同时，命令报参数错误并退出。
+不传 `--json`、`--yaml` 和 `--vcd` 时只打印利用率、不写文件。数值非法、缺少必填参数或输出路径相同时，命令报参数错误并退出。
+
+### YAML 参数与结果
+
+`--config PATH` 从 YAML 文件读取参数；`--yaml [PATH]` 写出 YAML，省略 PATH 时为 `out/result.yaml`。例如 `config.yaml`：
+
+```yaml
+credits: 2
+packet_count: 4
+data_service_cycles: 1
+data_per_packet: 2
+link_delay_cycles: 1
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m credit_sim --config config.yaml --yaml
+```
+
+终端仍打印 `带宽利用率：72.73% (8/11 cycles)`，并在 `out/result.yaml` 写出实际生效的完整参数与结果：
+
+```yaml
+params:
+  credits: 2
+  packet_count: 4
+  data_service_cycles: 1
+  data_per_packet: 2
+  link_delay_cycles: 1
+  sender_middle_fifo_capacity: -1
+  middle_output_fifo_capacity: 2
+  sender_precharge_credits: null
+  precharge_refund_delay_cycles: 0
+result:
+  initial_credits: 2
+  final_credits: 2
+  makespan: 12
+  # 其余字段与 result.to_dict() 相同
+```
+
+`params` 的 YAML 键使用下划线拼写：
+
+| YAML 键 | 必填 | 默认值 | 说明 |
+| --- | --- | --- | --- |
+| `credits` | 是 | — | 初始 Credit，不能小于 `data_per_packet`。 |
+| `packet_count` | 是 | — | Packet 数量。 |
+| `data_service_cycles` | 是 | — | 每个 Data 的输出时长。 |
+| `data_per_packet` | 是 | — | 每个 Packet 的 Data 数。 |
+| `link_delay_cycles` | 是 | — | 中间层固定延迟，非负整数。 |
+| `sender_middle_fifo_capacity` | 否 | `-1` | 输入 Store 容量，`-1` 为无上限。 |
+| `middle_output_fifo_capacity` | 否 | `2` | 输出 Store 容量，`-1` 为无上限。 |
+| `sender_precharge_credits` | 否 | `null` | 每个 Packet 预扣的 Credit 数；`null` 为不预扣。 |
+| `precharge_refund_delay_cycles` | 否 | `0` | 独立返还通路的目标延迟；非零时须同时设置 `sender_precharge_credits`。 |
+
+YAML 顶层必须是键值映射；整数参数须为整数，布尔值、小数和字符串会被拒绝。未知键、缺少必填键和非法取值均报参数错误（退出码 2），且不写出结果文件。显式命令行选项覆盖同名 YAML 键，YAML 未给出的非必填参数取默认值；`params` 会记录填充后的全部参数。`--yaml` 可与 `--json`、`--vcd` 同时使用，但三者的输出路径不能相同。YAML 输入输出只由命令行入口提供，`run_equal_packet_simulation(...)` 的函数签名不变。
 
 ### 在 Python 中复用
 
@@ -185,24 +239,61 @@ Credit | Bandwidth utilization | Busy/Total cycles
 
 | 选项 | 必填 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `--packet-count N` | 是 | — | Packet 数量。 |
-| `--data-service-cycles N` | 是 | — | 每个 Data 的输出时长。 |
-| `--data-per-packet N` | 是 | — | 每个 Packet 的 Data 数，也是起始 Credit。 |
-| `--link-delay-cycles N` | 是 | — | 中间层固定延迟，非负整数。 |
+| `--packet-count N` | 是（或由 YAML 提供） | — | Packet 数量。 |
+| `--data-service-cycles N` | 是（或由 YAML 提供） | — | 每个 Data 的输出时长。 |
+| `--data-per-packet N` | 是（或由 YAML 提供） | — | 每个 Packet 的 Data 数，也是起始 Credit。 |
+| `--link-delay-cycles N` | 是（或由 YAML 提供） | — | 中间层固定延迟，非负整数。 |
 | `--sender-middle-fifo-capacity N` | 否 | `-1` | 输入 Store 容量，`-1` 为无上限。 |
 | `--middle-output-fifo-capacity N` | 否 | `2` | 输出 Store 容量，`-1` 为无上限。 |
+| `--config PATH` | 否 | 不读取 | 从 YAML 文件读取遍历参数；显式给出的命令行选项覆盖同名参数。 |
+| `--yaml [PATH]` | 否 | 不输出 | 保存实际遍历参数与结果；省略 PATH 时为 `out/sweep.yaml`。 |
 
-命令只打印表格，不写文件。是否达到 100% 以 `busy_cycle_count == total_cycles` 判定，不按显示的四舍五入值判定。
+不传 `--yaml` 时只打印表格、不写文件。是否达到 100% 以 `busy_cycle_count == total_cycles` 判定，不按显示的四舍五入值判定。
 
-并非所有配置都能达到 100%。Credit 最多遍历到全部 Data 数 `packet_count * data_per_packet`，再增大不会改变仿真。例如：
+Credit 最多遍历到全部 Data 数 `packet_count * data_per_packet`，再增大不会改变仿真。若到达该上界仍未达到 100%，仍打印完整表格，在 stderr 给出最高利用率提示并返回退出码 1；达到 100% 时返回 0。
 
-```powershell
-.\.venv\Scripts\python.exe -m credit_sim.sweep `
-  --packet-count 4 --data-service-cycles 1 --data-per-packet 1 `
-  --link-delay-cycles 3 --sender-middle-fifo-capacity 1
+### YAML 参数与遍历结果
+
+遍历命令的 `--config` 接受 `packet_count`、`data_service_cycles`、`data_per_packet`、`link_delay_cycles`、`sender_middle_fifo_capacity`、`middle_output_fifo_capacity`；键名、默认值、校验和“命令行覆盖 YAML、YAML 覆盖默认值”的优先级与单次仿真相同。遍历命令不接受 `credits` 等非遍历参数。例如 `sweep-config.yaml`：
+
+```yaml
+packet_count: 6
+data_service_cycles: 2
+data_per_packet: 2
+link_delay_cycles: 3
 ```
 
-四行利用率依次为 30.77%、66.67%、80.00%、80.00%。未达到 100% 时仍打印完整表格，在 stderr 给出最高利用率提示并返回退出码 1；达到 100% 时返回 0。
+```powershell
+.\.venv\Scripts\python.exe -m credit_sim sweep --config sweep-config.yaml --yaml
+```
+
+终端仍打印上面的三行表格，并写出 `out/sweep.yaml`：
+
+```yaml
+params:
+  packet_count: 6
+  data_service_cycles: 2
+  data_per_packet: 2
+  link_delay_cycles: 3
+  sender_middle_fifo_capacity: -1
+  middle_output_fifo_capacity: 2
+reached_full_utilization: true
+rows:
+- credits: 2
+  utilization: 0.6153846153846154
+  busy_cycle_count: 24
+  total_cycles: 39
+- credits: 3
+  utilization: 0.8275862068965517
+  busy_cycle_count: 24
+  total_cycles: 29
+- credits: 4
+  utilization: 1.0
+  busy_cycle_count: 24
+  total_cycles: 24
+```
+
+`rows` 与终端表格逐行对应；`reached_full_utilization` 为最后一行的 `busy_cycle_count == total_cycles`。即使它为 `false`（退出码 1），也会先写出完整 YAML，再打印表格与 stderr 提示。`--yaml` 输出路径的父目录会自动创建。
 
 ### 在 Python 中复用
 
