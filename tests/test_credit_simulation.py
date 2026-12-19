@@ -17,6 +17,7 @@ from credit_sim import (
     Packet,
     PacketArrivalRecord,
     PacketSendRecord,
+    PrechargeRefundRecord,
     SimulationConfig,
     SimulationResult,
     TimedPacket,
@@ -287,19 +288,19 @@ def assert_invariants(
             20,
             id="output-fifo-capacity-two",
         ),
-        pytest.param(
-            (1, 1, 1, 1),
-            4,
-            5,
-            1,
-            1,
-            -1,
-            (0, 1, 2, 6),
-            (5, 6, 7, 11),
-            ((5, 6), (6, 7), (7, 8), (11, 12)),
-            12,
-            id="input-fifo-capacity-one",
-        ),
+            pytest.param(
+                (1, 1, 1, 1),
+                4,
+                5,
+                1,
+                1,
+                -1,
+                (0, 1, 2, 3),
+                (5, 6, 7, 8),
+                ((5, 6), (6, 7), (7, 8), (8, 9)),
+                9,
+                id="input-fifo-capacity-one",
+            ),
     ],
 )
 def test_documented_scenarios_match_exact_timeline(
@@ -524,6 +525,7 @@ def test_recorder_output_to_dict_keeps_all_records_and_order() -> None:
         "final_credits": 3,
         "makespan": 16,
         "credit_history": [1, 1, 1, 1, 2, 2, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3],
+        "precharge_refunds": [],
         "output_bandwidth": {
             "window_start_cycle": 2,
             "window_end_cycle": 16,
@@ -658,6 +660,63 @@ def test_middle_layer_paces_same_due_entries_one_per_cycle() -> None:
     )
     assert [packet.packet_id for packet in outgoing.items] == [0, 1]
     assert int(env.now) == 1
+
+
+def test_middle_layer_forks_delay_and_refund_paths() -> None:
+    env = simpy.Environment()
+    incoming = simpy.Store(env, capacity=float("inf"))
+    outgoing = simpy.Store(env, capacity=float("inf"))
+    recorder = SimulationRecorder()
+    credits = CreditPool(env, initial_credits=12)
+    middle = MiddleLayer(
+        env=env,
+        delay_cycles=200,
+        sender_middle_fifo=incoming,
+        middle_output_fifo=outgoing,
+        recorder=recorder,
+        credits=credits,
+        precharge_credits=4,
+        precharge_refund_delay_cycles=30,
+    )
+
+    def reserve_for_three_packets():
+        for _ in range(3):
+            yield credits.acquire(4)
+
+    def inject_three_packets():
+        yield env.timeout(20)
+        for offset in range(3):
+            if offset:
+                yield env.timeout(1)
+            yield incoming.put(
+                TimedPacket(
+                    packet=Packet(packet_id=offset, data_count=1),
+                    send_cycle=20 + offset,
+                )
+            )
+
+    middle.start()
+    env.process(reserve_for_three_packets())
+    env.process(inject_three_packets())
+    env.run()
+
+    result = recorder.build_result(
+        initial_credits=12,
+        final_credits=credits.available,
+        makespan=int(env.now),
+        credit_history=credits.credit_history,
+    )
+    assert result.sends == ()
+    assert [record.packet_id for record in result.arrivals] == [0, 1, 2]
+    assert [record.arrival_cycle for record in result.arrivals] == [220, 221, 222]
+    assert result.precharge_refunds == (
+        PrechargeRefundRecord(packet_id=0, refund_cycle=50, amount=3),
+        PrechargeRefundRecord(packet_id=1, refund_cycle=51, amount=3),
+        PrechargeRefundRecord(packet_id=2, refund_cycle=52, amount=3),
+    )
+    # Only the three over-reserved credits per packet have been returned;
+    # one genuine credit per Data is still reserved because no output ran.
+    assert result.final_credits == 9
 
 
 def random_configs(*, seed: int, count: int) -> Iterator[SimulationConfig]:

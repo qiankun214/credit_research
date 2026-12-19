@@ -10,6 +10,7 @@ from .entities import (
     Packet,
     PacketArrivalRecord,
     PacketSendRecord,
+    PrechargeRefundRecord,
     SimulationConfig,
     SimulationResult,
 )
@@ -25,6 +26,7 @@ class SimulationRecorder:
         self._sends: list[PacketSendRecord] = []
         self._arrivals: list[PacketArrivalRecord] = []
         self._data_outputs: list[DataOutputRecord] = []
+        self._precharge_refunds: list[PrechargeRefundRecord] = []
 
     def record_send(self, packet_id: int, cycle: int) -> None:
         """Record a packet whose credits have been acquired."""
@@ -53,6 +55,18 @@ class SimulationRecorder:
             )
         )
 
+    def record_precharge_refund(
+        self, packet_id: int, refund_cycle: int, amount: int
+    ) -> None:
+        """Record one release of over-reserved credits."""
+        self._precharge_refunds.append(
+            PrechargeRefundRecord(
+                packet_id=packet_id,
+                refund_cycle=refund_cycle,
+                amount=amount,
+            )
+        )
+
     def build_result(
         self,
         initial_credits: int,
@@ -69,6 +83,7 @@ class SimulationRecorder:
             final_credits=final_credits,
             makespan=makespan,
             credit_history=credit_history,
+            precharge_refunds=tuple(self._precharge_refunds),
         )
 
 
@@ -81,6 +96,7 @@ class CreditSimulation:
     def run(self) -> SimulationResult:
         """Run a fresh simulation and return its observable result."""
         config = self._config
+        _validate_precharge_config(config)
         env = simpy.Environment()
         recorder = SimulationRecorder()
         credits = CreditPool(env, config.initial_credits)
@@ -115,6 +131,9 @@ class CreditSimulation:
             sender_middle_fifo,
             middle_output_fifo,
             recorder,
+            credits=credits,
+            precharge_credits=config.sender_precharge_credits,
+            precharge_refund_delay_cycles=config.precharge_refund_delay_cycles,
         )
         sender = Sender(
             env,
@@ -122,6 +141,7 @@ class CreditSimulation:
             credits,
             sender_middle_fifo,
             recorder,
+            precharge_credits=config.sender_precharge_credits,
         )
 
         output_layer.start()
@@ -134,4 +154,44 @@ class CreditSimulation:
             final_credits=credits.available,
             makespan=int(env.now),
             credit_history=credits.credit_history,
+        )
+
+
+def _validate_precharge_config(config: SimulationConfig) -> None:
+    """Reject precharge combinations that cannot conserve credits."""
+    precharge = config.sender_precharge_credits
+    refund_delay = config.precharge_refund_delay_cycles
+
+    if precharge is None:
+        if refund_delay != 0:
+            raise ValueError(
+                "precharge_refund_delay_cycles requires sender_precharge_credits"
+            )
+        return
+
+    if (
+        not isinstance(precharge, int)
+        or isinstance(precharge, bool)
+        or precharge <= 0
+    ):
+        raise ValueError(
+            "sender_precharge_credits must be a positive integer or None"
+        )
+    if (
+        not isinstance(refund_delay, int)
+        or isinstance(refund_delay, bool)
+        or refund_delay < 0
+    ):
+        raise ValueError(
+            "precharge_refund_delay_cycles must be a non-negative integer"
+        )
+    if refund_delay > config.link_delay_cycles:
+        raise ValueError(
+            "precharge_refund_delay_cycles must be less than or equal to "
+            "link_delay_cycles"
+        )
+    if any(precharge < size for size in config.packet_sizes):
+        raise ValueError(
+            "sender_precharge_credits must be greater than or equal to every "
+            "packet's data_count"
         )

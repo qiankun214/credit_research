@@ -33,6 +33,10 @@ class SimulationConfig:
     data_service_cycles: int
     sender_middle_fifo_capacity: int = -1
     middle_output_fifo_capacity: int = 2
+    # None 表示关闭预扣，Sender 按 Packet 的真实 Data 数申请 Credit。
+    sender_precharge_credits: int | None = None
+    # 多预扣部分的目标返还延迟；由 MiddleLayer 的独立返还通路执行。
+    precharge_refund_delay_cycles: int = 0
 
 
 @dataclass(frozen=True)
@@ -41,6 +45,15 @@ class PacketSendRecord:
 
     packet_id: int
     send_cycle: int
+
+
+@dataclass(frozen=True)
+class PrechargeRefundRecord:
+    """Credits returned in one operation after over-reserving a packet."""
+
+    packet_id: int
+    refund_cycle: int
+    amount: int
 
 
 @dataclass(frozen=True)
@@ -151,6 +164,8 @@ class SimulationResult:
     makespan: int
     # 保留默认值，使旧调用方构造的手工结果仍然有效。
     credit_history: tuple[int, ...] = ()
+    # 保留默认值，使未启用预扣的旧调用方和手工结果仍然有效。
+    precharge_refunds: tuple[PrechargeRefundRecord, ...] = ()
 
     @property
     def output_bandwidth(self) -> OutputBandwidthReport:
@@ -164,6 +179,14 @@ class SimulationResult:
             "final_credits": self.final_credits,
             "makespan": self.makespan,
             "credit_history": list(self.credit_history),
+            "precharge_refunds": [
+                {
+                    "packet_id": record.packet_id,
+                    "refund_cycle": record.refund_cycle,
+                    "amount": record.amount,
+                }
+                for record in self.precharge_refunds
+            ],
             "output_bandwidth": self.output_bandwidth.to_dict(),
             "sends": [
                 {

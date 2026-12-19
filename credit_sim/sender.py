@@ -24,12 +24,15 @@ class Sender:
         credits: CreditPool,
         sender_middle_fifo: simpy.Store,
         recorder: SimulationRecorder,
+        *,
+        precharge_credits: int | None = None,
     ) -> None:
         self._env = env
         self._packets = tuple(packets)
         self._credits = credits
         self._sender_middle_fifo = sender_middle_fifo
         self._recorder = recorder
+        self._precharge_credits = precharge_credits
 
     def start(self) -> simpy.Process:
         """Start the single Sender process."""
@@ -38,7 +41,12 @@ class Sender:
     def _send_all(self) -> Generator[simpy.Event, None, None]:
         last_index = len(self._packets) - 1
         for index, packet in enumerate(self._packets):
-            yield self._credits.acquire(packet.data_count)
+            reserved_credits = (
+                packet.data_count
+                if self._precharge_credits is None
+                else self._precharge_credits
+            )
+            yield self._credits.acquire(reserved_credits)
 
             send_cycle = int(self._env.now)
             self._recorder.record_send(packet.packet_id, send_cycle)

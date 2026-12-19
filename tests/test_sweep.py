@@ -97,7 +97,7 @@ def test_sweep_matches_individual_simulations_and_passes_store_capacities() -> N
         assert row.utilization == report.utilization
 
 
-def test_sweep_reports_all_useful_credits_when_full_utilization_is_unreachable() -> None:
+def test_sweep_reaches_full_utilization_with_concurrent_delay_paths() -> None:
     rows = sweep_equal_packet_credits(
         packet_count=4,
         data_service_cycles=1,
@@ -109,8 +109,10 @@ def test_sweep_reports_all_useful_credits_when_full_utilization_is_unreachable()
 
     assert [row.credits for row in rows] == [1, 2, 3, 4]
     assert [row.busy_cycle_count for row in rows] == [4, 4, 4, 4]
-    assert [row.total_cycles for row in rows] == [13, 6, 5, 5]
-    assert max(row.utilization for row in rows) < 1.0
+    assert [row.total_cycles for row in rows] == [13, 6, 5, 4]
+    assert [row.utilization for row in rows] == pytest.approx(
+        [4 / 13, 4 / 6, 4 / 5, 1.0]
+    )
 
 
 @pytest.mark.parametrize(
@@ -173,7 +175,7 @@ def test_cli_prints_table_until_full_utilization_without_writing_files(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_cli_reports_unreachable_full_utilization_with_nonzero_exit(
+def test_cli_stops_sweep_when_concurrent_delays_reach_full_utilization(
     capsys,
 ) -> None:
     exit_code = main(
@@ -192,19 +194,16 @@ def test_cli_reports_unreachable_full_utilization_with_nonzero_exit(
     )
 
     captured = capsys.readouterr()
-    assert exit_code == 1
+    assert exit_code == 0
     assert captured.out == (
         "Credit | Bandwidth utilization | Busy/Total cycles\n"
         "-------+-----------------------+------------------\n"
         "     1 |                30.77% |              4/13\n"
         "     2 |                66.67% |               4/6\n"
         "     3 |                80.00% |               4/5\n"
-        "     4 |                80.00% |               4/5\n"
+        "     4 |               100.00% |               4/4\n"
     )
-    assert captured.err == (
-        "未达到 100% 带宽利用率；Credit 已遍历到 4（总 Data 数），"
-        "最高利用率为 80.00%。\n"
-    )
+    assert captured.err == ""
 
 
 def test_main_dispatches_sweep_subcommand_and_keeps_single_run_entry(capsys) -> None:

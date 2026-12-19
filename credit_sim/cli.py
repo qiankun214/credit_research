@@ -43,6 +43,8 @@ def run_equal_packet_simulation(
     link_delay_cycles: int,
     sender_middle_fifo_capacity: int = -1,
     middle_output_fifo_capacity: int = 2,
+    sender_precharge_credits: int | None = None,
+    precharge_refund_delay_cycles: int = 0,
     json_path: str | Path | None = None,
     vcd_path: str | Path | None = None,
 ) -> SimulationResult:
@@ -65,6 +67,31 @@ def run_equal_packet_simulation(
     )
     if credits < data_per_packet:
         raise ValueError("credits must be greater than or equal to data_per_packet")
+    if sender_precharge_credits is None:
+        if precharge_refund_delay_cycles != 0:
+            raise ValueError(
+                "precharge_refund_delay_cycles requires sender_precharge_credits"
+            )
+    else:
+        _require_positive("sender_precharge_credits", sender_precharge_credits)
+        _require_nonnegative(
+            "precharge_refund_delay_cycles", precharge_refund_delay_cycles
+        )
+        if sender_precharge_credits < data_per_packet:
+            raise ValueError(
+                "sender_precharge_credits must be greater than or equal to "
+                "data_per_packet"
+            )
+        if precharge_refund_delay_cycles > link_delay_cycles:
+            raise ValueError(
+                "precharge_refund_delay_cycles must be less than or equal to "
+                "link_delay_cycles"
+            )
+        if credits < sender_precharge_credits:
+            raise ValueError(
+                "credits must be greater than or equal to "
+                "sender_precharge_credits when precharge is enabled"
+            )
 
     json_destination = None if json_path is None else Path(json_path)
     vcd_destination = None if vcd_path is None else Path(vcd_path)
@@ -82,6 +109,8 @@ def run_equal_packet_simulation(
         data_service_cycles=data_service_cycles,
         sender_middle_fifo_capacity=sender_middle_fifo_capacity,
         middle_output_fifo_capacity=middle_output_fifo_capacity,
+        sender_precharge_credits=sender_precharge_credits,
+        precharge_refund_delay_cycles=precharge_refund_delay_cycles,
     )
     result = CreditSimulation(config).run()
 
@@ -178,6 +207,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="MiddleLayer 到 OutputLayer 的 Store 容量；-1 表示无上限（默认 2）。",
     )
     parser.add_argument(
+        "--sender-precharge-credits",
+        type=_positive_int,
+        default=None,
+        metavar="N",
+        help="Sender 每个 Packet 预扣的 Credit 数；默认不预扣，按真实 Data 数扣减。",
+    )
+    parser.add_argument(
+        "--precharge-refund-delay-cycles",
+        type=_nonnegative_int,
+        default=0,
+        metavar="N",
+        help="MiddleLayer 独立返还通路的目标延迟，须不大于链路延迟（默认 0）。",
+    )
+    parser.add_argument(
         "--json",
         nargs="?",
         const=DEFAULT_JSON_PATH,
@@ -214,6 +257,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             link_delay_cycles=args.link_delay_cycles,
             sender_middle_fifo_capacity=args.sender_middle_fifo_capacity,
             middle_output_fifo_capacity=args.middle_output_fifo_capacity,
+            sender_precharge_credits=args.sender_precharge_credits,
+            precharge_refund_delay_cycles=args.precharge_refund_delay_cycles,
             json_path=args.json,
             vcd_path=args.vcd,
         )
