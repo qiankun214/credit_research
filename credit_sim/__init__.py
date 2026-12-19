@@ -11,6 +11,7 @@ from .entities import (
     TimedPacket,
 )
 from .simulation import CreditSimulation
+from .vcd import to_vcd, write_vcd
 
 __all__ = (
     "DataOutputRecord",
@@ -22,4 +23,6 @@ __all__ = (
     "SimulationResult",
     "TimedPacket",
     "CreditSimulation",
+    "to_vcd",
+    "write_vcd",
 )
