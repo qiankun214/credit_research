@@ -343,3 +343,13 @@ result.save_json("out/scheduler.json")
 `rr_start_mark` 指向的一路，为空时立即服务另一路，成功后轮转到另一路。五个
 Store 容量均可配置为 `-1`（无上限）或正整数。完整语义、配置表、背压行为与
 JSON 字段见 [双中间级与 RR 调度器模型](docs/scheduler_model.md)。
+
+通用 Sender、Delayer、Expander、CreditPool、CreditReturn 组件与 Recorder
+用法见 [dataflow_sim 通用数据流组件](docs/dataflow_sim.md)；其波形导出见
+[dataflow_sim 的 VCD 波形](docs/dataflow_sim_vcd.md)，其中也会按数据结构
+内容的 A.B.C 名称输出逐 cycle 信号。
+
+`dataflow_sim.Dataflow` 是可继承的拓扑基类：子类在 `__init__` 中声明组件，
+在 `build()` 中连接组件并返回输入序列，随后调用 `run()` 即可由基类负责
+绑定输入、启动、运行及 VCD 导出。完整的继承式拓扑示例见
+[simple_dataflow](docs/simple_dataflow.md)。
