@@ -310,3 +310,36 @@ print(format_sweep_table(rows))
 ```
 
 每行是 `CreditSweepRow`，含 `credits`、`utilization`、`busy_cycle_count`、`total_cycles`。
+
+## 双中间级与 RR 调度器模型
+
+新增的独立模型从 `credit_sim.scheduler` 导入，结构与旧模型分开：
+
+```python
+from credit_sim.scheduler import (
+    SchedulerCreditSimulation,
+    SchedulerSimulationConfig,
+)
+
+config = SchedulerSimulationConfig(
+    packet_sizes=(1, 1, 1, 1, 1),
+    process_marks=("middle_a", "middle_a", "middle_a", "middle_b", "middle_b"),
+    initial_credits=5,
+    middle_a_delay_cycles=3,
+    middle_b_delay_cycles=1,
+    data_service_cycles=1,
+    rr_start_mark="middle_a",  # 可选，默认 middle_a
+)
+result = SchedulerCreditSimulation(config).run()
+
+print([(r.packet_id, r.grant_cycle) for r in result.scheduler_grants])
+# [(0, 3), (3, 4), (1, 5), (4, 6), (2, 7)]
+print(result.output_bandwidth.utilization)
+result.save_json("out/scheduler.json")
+```
+
+每个 Packet 的 `process_mark` 选择延迟为 `dA` 或 `dB` 的中间级；两路分别进入
+共享的独立 RR 调度器。调度器每周期至多成功授权一个 Packet，优先服务
+`rr_start_mark` 指向的一路，为空时立即服务另一路，成功后轮转到另一路。五个
+Store 容量均可配置为 `-1`（无上限）或正整数。完整语义、配置表、背压行为与
+JSON 字段见 [双中间级与 RR 调度器模型](docs/scheduler_model.md)。
